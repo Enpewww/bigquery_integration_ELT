@@ -1,110 +1,62 @@
-from datawarehouse.data_utils import get_conn_cursor, conn_curr_close, create_schema, create_table, get_video_ids
-from datawarehouse.data_loading import load_data
-from datawarehouse.data_modification import insert_rows, update_rows, delete_rows
-from datawarehouse.data_transformation import transform_data
-
 import logging
+import os
 from airflow.decorators import task
+from datawarehouse.data_loading import load_data
+from datawarehouse.data_modification import load_rows, merge_core
+from datawarehouse.data_utils import create_tables, get_bq_client
 
 logger = logging.getLogger(__name__)
-table = "yt_api"
+
+
+def _to_int(value):
+    return int(value) if value is not None else None
+
+
+def _format_staging_rows(raw_rows):
+    return [
+        {
+            "Video_Id": row["video_id"],
+            "Video_Title": row["title"],
+            "Upload_Date": row["published_at"],
+            "Duration": row["duration"],
+            "Video_Views": _to_int(row.get("views_count")),
+            "Likes_Count": _to_int(row.get("likes_count")),
+            "Comments_Count": _to_int(row.get("comments_count")),
+        }
+        for row in raw_rows
+    ]
+
 
 @task
 def staging_table():
-
-    schema = 'staging'
-
-    conn, curr = None, None
+    schema = os.getenv("BQ_STAGING_DATASET")
+    table = os.getenv("BQ_TABLE")
 
     try:
-        conn, curr = get_conn_cursor()
+        client = get_bq_client()
+        yt_data = load_data()
 
-        YT_data = load_data()
-
-        create_schema(schema)
-        create_table(schema)
-
-        table_ids = get_video_ids(curr, schema)
-
-        for row in YT_data:
-
-            if len(table_ids) == 0:
-                insert_rows(conn, curr, schema, row)
-
-            else:
-                if row['video_id'] in table_ids:
-                    update_rows(curr, conn, schema, row)
-                else:
-                    insert_rows(conn, curr, schema, row)
-
-        ids_json = {row['video_id'] for row in YT_data}
-
-        ids_to_delete = set(table_ids) - ids_json
-
-        if ids_to_delete:
-            delete_rows(curr, conn, schema, ids_to_delete)
+        create_tables(client)
+        load_rows(client, schema, _format_staging_rows(yt_data))
 
         logger.info(f"Staging table '{schema}.{table}' updated successfully.")
-
     except Exception as e:
         logger.error(f"Error updating staging table '{schema}.{table}': {e}")
-        raise e
-
-    # Ensure connection and cursor are closed even if an error occurs
-    finally:
-        if conn and curr:
-            conn_curr_close(conn, curr)
+        raise
 
 
 @task
 def core_table():
-
-    schema = 'core'
-
-    conn, curr = None, None
+    schema = os.getenv("BQ_CORE_DATASET")
+    table = os.getenv("BQ_TABLE")
 
     try:
-        conn, curr = get_conn_cursor()
+        client = get_bq_client()
 
-        create_schema(schema)
-        create_table(schema)
-
-        table_ids = get_video_ids(curr, schema)
-
-        current_video_ids = set()
-
-        curr.execute(f"""SELECT * FROM staging.{table};""")
-        rows = curr.fetchall()
-
-        for row in rows:
-
-            current_video_ids.add(row['Video_Id'])
-
-            if len(table_ids) == 0:
-                transformed_row = transform_data(row)
-                insert_rows(conn, curr, schema, transformed_row)
-
-            else:
-                transformed_row = transform_data(row)
-
-                if transformed_row['Video_Id'] in table_ids:
-                    update_rows(curr, conn, schema, transformed_row)
-
-                else:
-                    insert_rows(conn, curr, schema, transformed_row)
-
-        ids_to_delete = set(table_ids) - current_video_ids
-
-        if ids_to_delete:
-            delete_rows(curr, conn, schema, ids_to_delete)
+        create_tables(client)
+        merge_core(client)
 
         logger.info(f"Core table '{schema}.{table}' updated successfully.")
-
     except Exception as e:
         logger.error(f"Error updating Core table '{schema}.{table}': {e}")
-        raise e
-
-    finally:
-        # Ensure connection and cursor are closed even if an error occurs
-        if conn and curr:
-            conn_curr_close(conn, curr) 
+        raise

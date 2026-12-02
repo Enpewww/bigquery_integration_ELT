@@ -1,8 +1,9 @@
-data_source pg_datasource:
-  type: postgres
-  username: ${ELT_DATABASE_USERNAME}
-  password: ${ELT_DATABASE_PASSWORD}
-  host: ${POSTGRES_CONN_HOST}
-  port: ${POSTGRES_CONN_PORT}
-  database: ${ELT_DATABASE_NAME}
-  schema: ${SCHEMA}
+data_source bq_datasource:
+  type: bigquery
+  account_info_json_path: ${GOOGLE_APPLICATION_CREDENTIALS}
+  auth_scopes:
+    - https://www.googleapis.com/auth/bigquery
+    - https://www.googleapis.com/auth/cloud-platform
+  project_id: ${GCP_PROJECT_ID}
+  dataset: ${SCHEMA}
+  location: ${BQ_LOCATION}

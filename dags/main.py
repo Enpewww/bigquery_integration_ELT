@@ -1,5 +1,6 @@
 from airflow import DAG
 from airflow.operators.trigger_dagrun import TriggerDagRunOperator
+import os
 import pendulum
 from datetime import timedelta, datetime
 from api.stats_video import get_playlist_id, get_video_ids, extract_video_data, save_to_json
@@ -25,8 +26,8 @@ default_args = {
     # "end_date": datetime(2030, 12, 31, tzinfo=local_tz),
 }
 
-staging_schema = "staging"
-core_schema = "core"
+staging_schema = os.getenv("BQ_STAGING_DATASET")
+core_schema = os.getenv("BQ_CORE_DATASET")
 
 with DAG(
     dag_id="produce_json",
@@ -85,8 +86,8 @@ with DAG(
 ) as dag_quality:
 
     # Define dag tasks
-    soda_validate_staging= yt_elt_data_quality(staging_schema)
-    soda_validate_core= yt_elt_data_quality(core_schema)
+    soda_validate_staging = yt_elt_data_quality(staging_schema, "staging")
+    soda_validate_core = yt_elt_data_quality(core_schema, "core", trigger_rule="all_done")
 
     # Define task dependencies
     soda_validate_staging >> soda_validate_core

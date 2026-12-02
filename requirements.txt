@@ -1,2 +1,5 @@
-soda-core-postgres==3.3.14
+soda-core-bigquery==3.3.14
+google-cloud-bigquery>=2.25.0,<4.0
+google-cloud-storage>=2.10.0,<3.0
 pytest==8.3.3
+    

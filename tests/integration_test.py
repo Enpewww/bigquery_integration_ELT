@@ -1,6 +1,6 @@
 import requests
 import pytest
-import psycopg2
+
 
 def test_youtube_api_response(airflow_variable):
     api_key = airflow_variable("api_key")
@@ -11,24 +11,13 @@ def test_youtube_api_response(airflow_variable):
     try:
         response = requests.get(url)
         assert response.status_code == 200
-
     except requests.RequestException as e:
         pytest.fail(f"Request to Youtube API failed: {e}")
 
-def test_real_postgres_connection(real_postgres_connection):
-    cursor = None
 
+def test_real_bigquery_connection(real_bigquery_client):
     try:
-        cursor = real_postgres_connection.cursor()
-        cursor.execute("SELECT 1;")
-        result= cursor.fetchone()
-
-        assert result[0] == 1
-
-    except psycopg2.Error as e:
-        pytest.fail(f"Database query failed: {e}")
-
-    finally:
-        if cursor is not None:
-            cursor.close()
-
+        result = list(real_bigquery_client.query("SELECT 1").result())
+        assert result[0][0] == 1
+    except Exception as e:
+        pytest.fail(f"BigQuery query failed: {e}")

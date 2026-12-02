@@ -1,95 +1,74 @@
-from airflow.providers.postgres.hooks.postgres import PostgresHook
-from psycopg2.extras import RealDictCursor
+import logging
+import os
+from pathlib import Path
+from google.cloud import bigquery
 
-table = "yt_api"
-
-def get_conn_cursor():
-    """
-    Get a connection and cursor to the Postgres database using Airflow's PostgresHook.
-    
-    Returns:
-        conn: A connection object to the Postgres database.
-        cur: A cursor object for executing queries on the database.
-    """
-    # Create a PostgresHook instance
-    hook = PostgresHook(postgres_conn_id="postgres_db_yt_elt", database="elt_db")
-    
-    # Get a connection from the hook
-    conn = hook.get_conn()
-    
-    # Create a cursor with RealDictCursor to get results as dictionaries
-    cur = conn.cursor(cursor_factory=RealDictCursor)
-    
-    return conn, cur
-
-def conn_curr_close(conn, cur):
-    """
-    Close the cursor and connection to the Postgres database.
-    
-    Args:
-        conn: A connection object to the Postgres database.
-        cur: A cursor object for executing queries on the database.
-    """
-    # Close the cursor
-    cur.close()
-    
-    # Close the connection
-    conn.close()
-
-def create_schema(schema):
-
-    conn, cur = get_conn_cursor()
-
-    schema_sql = f"CREATE SCHEMA IF NOT EXISTS {schema};"
-
-    cur.execute(schema_sql)
-    conn.commit()
-
-    conn_curr_close(conn, cur)
-
-def create_table(schema):
-
-    conn, cur = get_conn_cursor()
-
-    if schema == "staging":
-        table_sql = f"""
-        CREATE TABLE IF NOT EXISTS {schema}.{table} (
-            "Video_Id" VARCHAR PRIMARY KEY NOT NULL,
-            "Video_Title" TEXT NOT NULL,
-            "Upload_Date" TIMESTAMP NOT NULL,
-            "Duration" VARCHAR NOT NULL,
-            "Video_Views" BIGINT,
-            "Likes_Count" BIGINT,
-            "Comments_Count" BIGINT
-        );
-        """
-
-    else:
-        table_sql = f"""
-        CREATE TABLE IF NOT EXISTS {schema}.{table} (
-            "Video_Id" VARCHAR PRIMARY KEY NOT NULL,
-            "Video_Title" TEXT NOT NULL,
-            "Upload_Date" TIMESTAMP NOT NULL,
-            "Duration" TIME NOT NULL,
-            "Video_Type" VARCHAR NOT NULL,
-            "Video_Views" BIGINT,
-            "Likes_Count" BIGINT,
-            "Comments_Count" BIGINT
-        );
-        """
-
-    cur.execute(table_sql)
-
-    conn.commit()
-
-    conn_curr_close(conn, cur)
+logger = logging.getLogger(__name__)
+SQL_DIR = Path(__file__).resolve().parents[2] / "include" / "sql_files"
 
 
-def get_video_ids(cur, schema):
+def get_bq_client():
+    """Return an authenticated BigQuery client."""
+    try:
+        project_id = os.getenv("GCP_PROJECT_ID")
+        location = os.getenv("BQ_LOCATION")
+        return bigquery.Client(project=project_id, location=location)
+    except Exception as e:
+        logger.error(f"Error creating BigQuery client: {e}")
+        raise
 
-    cur.execute(f"""SELECT "Video_Id" FROM {schema}.{table};""")
-    ids = cur.fetchall()
 
-    video_ids = [row["Video_Id"] for row in ids]
+def get_table_schema(dataset_id):
+    """Return the BigQuery SchemaField list for staging or core."""
+    if dataset_id == os.getenv("BQ_STAGING_DATASET"):
+        return [
+            bigquery.SchemaField("Video_Id", "STRING", mode="REQUIRED"),
+            bigquery.SchemaField("Video_Title", "STRING", mode="REQUIRED"),
+            bigquery.SchemaField("Upload_Date", "TIMESTAMP", mode="REQUIRED"),
+            bigquery.SchemaField("Duration", "STRING", mode="REQUIRED"),
+            bigquery.SchemaField("Video_Views", "INT64", mode="NULLABLE"),
+            bigquery.SchemaField("Likes_Count", "INT64", mode="NULLABLE"),
+            bigquery.SchemaField("Comments_Count", "INT64", mode="NULLABLE"),
+        ]
 
-    return video_ids
+    return [
+        bigquery.SchemaField("Video_Id", "STRING", mode="REQUIRED"),
+        bigquery.SchemaField("Video_Title", "STRING", mode="REQUIRED"),
+        bigquery.SchemaField("Upload_Date", "TIMESTAMP", mode="REQUIRED"),
+        bigquery.SchemaField("Duration", "TIME", mode="REQUIRED"),
+        bigquery.SchemaField("Video_Type", "STRING", mode="REQUIRED"),
+        bigquery.SchemaField("Video_Views", "INT64", mode="NULLABLE"),
+        bigquery.SchemaField("Likes_Count", "INT64", mode="NULLABLE"),
+        bigquery.SchemaField("Comments_Count", "INT64", mode="NULLABLE"),
+    ]
+
+
+def render_sql_file(client, filename):
+    """Load and substitute placeholders in a SQL file from include/sql_files/."""
+    sql = (SQL_DIR / filename).read_text(encoding="utf-8")
+    replacements = {
+        "{project_id}": client.project,
+        "{location}": os.getenv("BQ_LOCATION"),
+        "{staging_dataset}": os.getenv("BQ_STAGING_DATASET"),
+        "{core_dataset}": os.getenv("BQ_CORE_DATASET"),
+        "{table}": os.getenv("BQ_TABLE"),
+    }
+    for placeholder, value in replacements.items():
+        sql = sql.replace(placeholder, value)
+    return sql
+
+
+def run_sql_file(client, filename):
+    """Render and execute a SQL file from include/sql_files/ in BigQuery."""
+    try:
+        sql = render_sql_file(client, filename)
+        client.query(sql).result()
+        logger.info(f"Executed BigQuery SQL file: {filename}")
+    except Exception as e:
+        logger.error(f"Error executing SQL file '{filename}': {e}")
+        raise
+
+
+def create_tables(client):
+    """Ensure staging and core BigQuery datasets and tables exist."""
+    run_sql_file(client, "create_tables.sql")

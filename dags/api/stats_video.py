@@ -3,7 +3,6 @@ import json
 # import os
 # from dotenv import load_dotenv
 from datetime import date
-
 from airflow.decorators import task
 from airflow.models import Variable
 

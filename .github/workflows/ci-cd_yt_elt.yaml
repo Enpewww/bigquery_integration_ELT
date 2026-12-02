@@ -26,7 +26,7 @@ jobs:
               uses: tj-actions/changed-files@v45
               with:
                 files: |
-                    Dockerfile
+                    dockerfile
                     requirements.txt
             - name: Set up Docker Buildx
               if: steps.changed-files-build.outputs.any_changed == 'true' ||  
@@ -47,6 +47,7 @@ jobs:
                   #github.event_name == 'schedule'
               run: |
                       docker buildx build --push \
+                        -f dockerfile \
                         --tag ${{ vars.DOCKERHUB_NAMESPACE }}/${{ vars.DOCKERHUB_REPOSITORY }}:latest \
                         --tag ${{ vars.DOCKERHUB_NAMESPACE }}/${{ vars.DOCKERHUB_REPOSITORY }}:${{ github.sha }} \
                         .
@@ -80,10 +81,23 @@ jobs:
         DOCKERHUB_NAMESPACE: ${{ vars.DOCKERHUB_NAMESPACE }}
         DOCKERHUB_REPOSITORY: ${{ vars.DOCKERHUB_REPOSITORY }}
         DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
+        GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+        GCS_BUCKET: ${{ vars.GCS_BUCKET }}
+        BQ_LOCATION: ${{ vars.BQ_LOCATION || 'asia-southeast2' }}
+        BQ_STAGING_DATASET: ${{ vars.BQ_STAGING_DATASET || 'staging' }}
+        BQ_CORE_DATASET: ${{ vars.BQ_CORE_DATASET || 'core' }}
+        BQ_TABLE: ${{ vars.BQ_TABLE || 'yt_api' }}
+        GOOGLE_APPLICATION_CREDENTIALS: /opt/airflow/secrets/gcp-key.json
 
       steps: 
         - name: Checkout code
           uses: actions/checkout@v4
+
+        - name: Write GCP service account key
+          if: env.GCP_PROJECT_ID != ''
+          run: |
+            mkdir -p secrets
+            echo '${{ secrets.GCP_SA_KEY }}' > secrets/gcp-key.json
 
         - name: Get changed files
           id: changed-files-tests

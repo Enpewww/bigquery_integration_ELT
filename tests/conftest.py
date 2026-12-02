@@ -1,36 +1,49 @@
 import os
 import pytest
 from unittest import mock
-from airflow.models import Variable, Connection, DagBag
-import psycopg2
+from airflow.models import Variable, DagBag
+from google.cloud import bigquery
+
 
 @pytest.fixture
 def api_key():
-    with mock.patch.dict("os.environ", AIRFLOW_VAR_API_KEY = "MOCK_KEY1234"):
+    with mock.patch.dict("os.environ", AIRFLOW_VAR_API_KEY="MOCK_KEY1234"):
         yield Variable.get("API_KEY")
+
 
 @pytest.fixture
 def channel_handle():
-    with mock.patch.dict("os.environ", AIRFLOW_VAR_CHANNEL_HANDLE = "STATSQUEST"):
+    with mock.patch.dict("os.environ", AIRFLOW_VAR_CHANNEL_HANDLE="STATSQUEST"):
         yield Variable.get("CHANNEL_HANDLE")
 
-@pytest.fixture
-def mock_postgres_conn_vars():
-    conn = Connection(
-        login = "mock_username",
-        password = "mock_password",
-        host="mock_host",
-        port = 1234,
-        schema = "mock_db_name"
-    )
-    conn_url = conn.get_uri()
 
-    with mock.patch.dict("os.environ", AIRFLOW_CONN_POSTGRES_DB_YT_ELT=conn_url):
-        yield Connection.get_connection_from_secrets(conn_id = "POSTGRES_DB_YT_ELT")
+@pytest.fixture
+def mock_bigquery_env():
+    env_vars = {
+        "GCP_PROJECT_ID": "mock-gcp-project",
+        "GCS_BUCKET": "mock-yt-landing",
+        "BQ_LOCATION": "asia-southeast2",
+        "BQ_STAGING_DATASET": "staging",
+        "BQ_CORE_DATASET": "core",
+        "BQ_TABLE": "yt_api",
+        "GOOGLE_APPLICATION_CREDENTIALS": "/opt/airflow/secrets/gcp-key.json",
+    }
+    with mock.patch.dict("os.environ", env_vars):
+        yield {
+            "project_id": os.getenv("GCP_PROJECT_ID"),
+            "bucket": os.getenv("GCS_BUCKET"),
+            "location": os.getenv("BQ_LOCATION"),
+            "staging_dataset": os.getenv("BQ_STAGING_DATASET"),
+            "core_dataset": os.getenv("BQ_CORE_DATASET"),
+            "table": os.getenv("BQ_TABLE"),
+            "credentials": os.getenv("GOOGLE_APPLICATION_CREDENTIALS"),
+        }
+
 
 @pytest.fixture()
 def dagbag():
     yield DagBag()
+
 
 @pytest.fixture()
 def airflow_variable():
@@ -40,26 +53,14 @@ def airflow_variable():
 
     return get_airflow_variable
 
-@pytest.fixture
-def real_postgres_connection():
-    dbname = os.getenv("ELT_DATABASE_NAME")
-    user = os.getenv("ELT_DATABASE_USERNAME")
-    password = os.getenv("ELT_DATABASE_PASSWORD")
-    host = os.getenv("POSTGRES_CONN_HOST")
-    port = os.getenv("POSTGRES_CONN_PORT")
 
-    conn = None
+@pytest.fixture
+def real_bigquery_client():
+    project_id = os.getenv("GCP_PROJECT_ID")
+    location = os.getenv("BQ_LOCATION")
 
     try:
-        conn = psycopg2.connect(
-            dbname=dbname, user=user, password=password, host=host, port=port
-        )
-
-        yield conn
-
-    except psycopg2.Error as e:
-        pytest.fail(f"Failed to connect to the database: {e}")
-
-    finally:
-        if conn:
-            conn.close()
+        client = bigquery.Client(project=project_id, location=location)
+        yield client
+    except Exception as e:
+        pytest.fail(f"Failed to initialize BigQuery client: {e}")
