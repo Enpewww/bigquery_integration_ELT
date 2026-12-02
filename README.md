@@ -150,7 +150,7 @@ Both datasets share the same core columns; `core` adds a derived `Video_Type` co
 
 The `core.yt_api` table is connected to a Looker Studio report for visualizing channel performance (views, likes, comments, video types, and upload trends over time).
 
-**Dashboard:** [Open the Looker Studio report](https://datastudio.google.com/u/0/reporting/efd8bad2-3b74-4609-8577-e70f7b3f038c/page/YKoEG/edit)
+**Dashboard:** [Open the Looker Studio report](https://datastudio.google.com/reporting/efd8bad2-3b74-4609-8577-e70f7b3f038c/page/YKoEG)
 
 Because the dashboard reads the live `core` table, each daily pipeline run is reflected in the report. Looker Studio caches query results, so the report may take a short while to show new data.
 
