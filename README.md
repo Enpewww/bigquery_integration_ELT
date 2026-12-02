@@ -154,7 +154,8 @@ The `core.yt_api` table is connected to a Looker Studio report for visualizing c
 
 Because the dashboard reads the live `core` table, each daily pipeline run is reflected in the report. Looker Studio caches query results, so the report may take a short while to show new data.
 
-**Screenshot:** (pic/youtube_elt_dashboard.png)
+**Screenshot:**
+![YouTube ELT Dashboard](pic/youtube_elt_dashboard.png)
 
 ## 7. Data Quality
 
