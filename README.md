@@ -86,7 +86,7 @@ de_datapipeline/
 ├── data/                        # Temporary daily JSON extracts (YT_data_API<date>.json)
 ├── docker/postgres/
 │   └── init-multiple-databases.sh # Bootstraps the Airflow Postgres databases/users on first run
-├── docs/images/                 # README screenshots (Airflow runs, BigQuery ingestion result)
+├── pic                          # README screenshots (Airflow runs, BigQuery ingestion result)
 ├── include/soda/
 │   ├── configuration.yml        # Soda data source configuration (BigQuery)
 │   ├── staging_checks.yml       # Data quality checks for the staging dataset
@@ -243,11 +243,11 @@ Create a JSON key for the service account (IAM & Admin → Service Accounts → 
 
    **Result: `update_db` DAG run succeeded.** The `staging_table` task loads the 306 rows of the daily extract into `staging.yt_api`:
 
-   ![Airflow staging_table task log: 306 rows loaded into BigQuery staging.yt_api](docs/images/airflow_staging_table_success.png)
+   ![Airflow staging_table task log: 306 rows loaded into BigQuery staging.yt_api](pic/airflow_staging_table_success.png)
 
    The `core_table` task then runs `merge_core.sql` to update `core.yt_api`, and the `trigger_data_quality` task starts the `data_quality` DAG:
 
-   ![Airflow core_table task log: merge_core.sql executed and core.yt_api updated successfully](docs/images/airflow_core_table_success.png)
+   ![Airflow core_table task log: merge_core.sql executed and core.yt_api updated successfully](pic/airflow_core_table_success.png)
 
 6. **Verify the load** (optional) with the BigQuery CLI:
    ```bash
@@ -257,7 +257,7 @@ Create a JSON key for the service account (IAM & Admin → Service Accounts → 
 
    **Result: data successfully ingested into BigQuery.** After a pipeline run, both layers hold the same 306 rows. `staging.yt_api` keeps the raw ISO-8601 duration (e.g. `PT2M57S`), while `core.yt_api` has the parsed `TIME` duration and the derived `Video_Type` column.
 
-   ![Successful data ingestion into BigQuery: row counts and sample rows from the staging and core tables](docs/images/bigquery_ingestion_success.png)
+   ![Successful data ingestion into BigQuery: row counts and sample rows from the staging and core tables](pic/bigquery_ingestion_success.png)
 
 ## 9. Testing
 
