@@ -42,7 +42,7 @@ flowchart LR
 1. **Extract**: `get_playlist_id()` resolves the channel's uploads playlist via its handle, `get_video_ids()` paginates through all videos in that playlist, and `extract_video_data()` fetches statistics (views, likes, comments, duration, title, publish date) for every video in batches of 50.
 2. **Save**: `save_to_json()` writes the extracted records to `./data/YT_data_API<YYYY-MM-DD>.json`.
 3. **Load → Staging**: the `staging_table` task runs `include/sql_files/create_tables.sql` (creates the datasets and tables if they do not exist), then loads the JSON records into `staging.yt_api`, which holds the raw ISO-8601 duration.
-4. **Transform → Core**: the `core_table` task runs `create_tables.sql` and then `include/sql_files/merge_core.sql`, which rebuilds `core.yt_api` from `staging.yt_api` with `CREATE OR REPLACE TABLE ... AS SELECT`. It parses durations into `TIME` and classifies each video as `Normal`, `Short`, or `Unavailable` (rules in section 5).
+4. **Transform → Core**: the `core_table` task runs `include/sql_files/merge_core.sql`, which rebuilds `core.yt_api` from `staging.yt_api` with `CREATE OR REPLACE TABLE ... AS SELECT`. It parses durations into `TIME` and classifies each video as `Normal`, `Short`, or `Unavailable` (rules in section 5).
 5. **Validate**: `data_quality` runs [Soda Core](https://www.soda.io/core) checks (completeness, uniqueness, format, business-rule, and temporal validations) against both the `staging` and `core` datasets.
 6. **Visualize**: Looker Studio reads the `core` layer to power the dashboard.
 
@@ -62,7 +62,6 @@ flowchart LR
 | **Containerization** | Docker & Docker Compose |
 | **CI/CD** | GitHub Actions (build & push Docker image, run tests, run E2E DAG tests) |
 | **Image Registry** | Docker Hub |
-| **Cloud Auth** | GCP service account (JSON key, mounted read-only into the containers) |
 
 ## 4. Project Structure
 
@@ -78,12 +77,12 @@ bigquery_integration_ELT/
 │   │   ├── dwh.py               # staging_table() / core_table() task definitions
 │   │   ├── data_loading.py      # Reads the daily JSON extract
 │   │   ├── data_modification.py # Loads the extract into the BigQuery staging table
-│   │   └── data_utils.py        # BigQuery client; runs the SQL files with placeholders filled in
+│   │   └── data_utils.py        # BigQuery client; runs the SQL files
 │   └── dataquality/
 │       └── soda.py              # Builds the Soda scan BashOperator task
 ├── data/                        # Daily JSON extracts (YT_data_API<date>.json)
 ├── docker/postgres/
-│   └── init-multiple-databases.sh # Bootstraps the Airflow Postgres databases/users on first run
+│   └── init-multiple-databases.sh # Bootstraps the Airflow Postgres databases on first run
 ├── include/
 │   ├── sql_files/
 │   │   ├── create_tables.sql    # Creates the staging/core datasets and tables if missing
@@ -93,7 +92,6 @@ bigquery_integration_ELT/
 │       ├── staging_checks.yml   # Data quality checks for the staging dataset
 │       └── core_checks.yml      # Data quality checks for the core dataset
 ├── pic/                         # README screenshots (Airflow runs, BigQuery ingestion result)
-├── secrets/                     # GCP service account key (git-ignored, never commit)
 ├── tests/
 │   ├── conftest.py              # Shared pytest fixtures (mocked & real connections)
 │   ├── unit_test.py             # Variable/connection mocks + DAG integrity checks
@@ -104,7 +102,7 @@ bigquery_integration_ELT/
 └── .gitignore
 ```
 
-The SQL files use placeholders (`{project_id}`, `{location}`, `{staging_dataset}`, `{core_dataset}`, `{table}`) that `data_utils.py` fills from the environment variables in section 8, so the same files work for any project.
+The SQL files use placeholders (`{project_id}`, `{location}`, `{staging_dataset}`, `{core_dataset}`, `{table}`) that are filled in at runtime, so the same files work for any project.
 
 ## 5. Data Model
 
@@ -166,49 +164,31 @@ Both `staging_checks.yml` and `core_checks.yml` enforce checks such as:
 - **Temporal validity**: upload date can't be in the future or before YouTube's founding (2005-04-23)
 - **Numeric sanity**: no negative view/like/comment counts
 
-Checks run via the Soda CLI:
-
-```bash
-soda scan -d <datasource_name> -c include/soda/configuration.yml -v SCHEMA=<dataset> include/soda/<dataset>_checks.yml
-```
-
 ## 8. Getting Started
 
 ### Prerequisites
 
 - Docker & Docker Compose
 - A YouTube Data API v3 key and the target channel's handle
-- A Google Cloud project with the BigQuery API enabled (the BigQuery sandbox is enough, since the pipeline avoids DML `MERGE`)
+- A Google Cloud project with the BigQuery API enabled (the BigQuery sandbox is enough)
 - At least 4 GB RAM / 2 CPUs / 10 GB disk available to Docker
 
 ### Google Cloud setup
 
-```bash
-gcloud config set project <your-project-id>
-gcloud services enable bigquery.googleapis.com
+1. Enable the BigQuery API on your Google Cloud project.
+2. Create a service account for Airflow with the **BigQuery Job User** and **BigQuery Data Editor** roles.
+3. That is all the warehouse needs: the `staging` and `core` datasets and tables are created automatically on the first run by `create_tables.sql`.
 
-# Service account used by Airflow
-gcloud iam service-accounts create elt-pipeline --display-name="ELT pipeline"
-SA=elt-pipeline@<your-project-id>.iam.gserviceaccount.com
+### Configuration
 
-gcloud projects add-iam-policy-binding <your-project-id> \
-  --member="serviceAccount:$SA" --role="roles/bigquery.jobUser"
-gcloud projects add-iam-policy-binding <your-project-id> \
-  --member="serviceAccount:$SA" --role="roles/bigquery.dataEditor"
-```
+Set the following before starting the stack (`docker-compose.yaml` lists every setting):
 
-The `staging` and `core` datasets and their tables are created automatically on the first run by `create_tables.sql`, in the region set by `BQ_LOCATION`. If dataset creation is denied for your account, create them once by hand:
+- **YouTube**: API key and channel handle
+- **Google Cloud**: project ID, BigQuery region, dataset names, and table name
+- **Airflow**: admin user and the Postgres backend settings
+- **Docker Hub**: image namespace and repository
 
-```bash
-bq --location=<region> mk --dataset <your-project-id>:staging
-bq --location=<region> mk --dataset <your-project-id>:core
-```
-
-Create a JSON key for the service account (IAM & Admin → Service Accounts → Keys → Add key → JSON) and save it as `secrets/gcp-key.json`.
-
-> **Security:** `secrets/` and `.env` must be listed in `.gitignore`. Never commit the key. If it ever leaks, delete it in the Console and create a new one.
-
-### Setup
+### Run the pipeline
 
 1. **Clone the repository**
    ```bash
@@ -216,41 +196,14 @@ Create a JSON key for the service account (IAM & Admin → Service Accounts → 
    cd bigquery_integration_ELT
    ```
 
-2. **Add the GCP key**: place the service account key at `secrets/gcp-key.json`. `docker-compose.yaml` mounts the `secrets/` folder read-only into the containers at `/opt/airflow/secrets`.
-
-3. **Configure environment variables**: create a `.env` file in the repository root. Docker Compose reads it automatically to fill in the `${...}` values in `docker-compose.yaml`. Do not commit this file.
-
-   | Variable | Purpose |
-   |---|---|
-   | `AIRFLOW_UID` | User ID for the Airflow containers (on Linux use `id -u`) |
-   | `AIRFLOW_WWW_USER_USERNAME` / `AIRFLOW_WWW_USER_PASSWORD` | Airflow admin login |
-   | `FERNET_KEY` | Airflow encryption key |
-   | `DOCKERHUB_NAMESPACE` / `DOCKERHUB_REPOSITORY` | Docker Hub image name |
-   | `POSTGRES_CONN_HOST` / `POSTGRES_CONN_PORT` / `POSTGRES_PORT` | Postgres connection (Airflow backend) |
-   | `POSTGRES_CONN_USERNAME` / `POSTGRES_CONN_PASSWORD` | Postgres admin credentials |
-   | `METADATA_DATABASE_NAME` / `_USERNAME` / `_PASSWORD` | Airflow metadata database |
-   | `CELERY_BACKEND_NAME` / `_USERNAME` / `_PASSWORD` | Celery result backend database |
-   | `API_KEY` | YouTube Data API v3 key |
-   | `CHANNEL_HANDLE` | Target YouTube channel handle |
-   | `GCP_PROJECT_ID` | Google Cloud project ID (`{project_id}` in the SQL files) |
-   | `BQ_LOCATION` | BigQuery region (`{location}`) |
-   | `BQ_STAGING_DATASET` / `BQ_CORE_DATASET` | BigQuery dataset names (`staging`, `core`) |
-   | `BQ_TABLE` | Table name (`yt_api`) |
-   | `GOOGLE_APPLICATION_CREDENTIALS` | Key path inside the container: `/opt/airflow/secrets/gcp-key.json` |
-
-   Generate a Fernet key with:
-   ```bash
-   python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
-   ```
-
-4. **Build and start the stack**
+2. **Build and start the stack**
    ```bash
    docker compose build
    docker compose up airflow-init   # first-time DB migration & admin user creation
    docker compose up -d
    ```
 
-5. **Access the Airflow UI** at `http://localhost:8080` (credentials from `AIRFLOW_WWW_USER_USERNAME` / `AIRFLOW_WWW_USER_PASSWORD`) and unpause the `produce_json`, `update_db`, and `data_quality` DAGs.
+3. **Open the Airflow UI** at `http://localhost:8080` and unpause the `produce_json`, `update_db`, and `data_quality` DAGs.
 
    **Result: `update_db` DAG run succeeded.** The `staging_table` task loads the 306 rows of the daily extract into `staging.yt_api`:
 
@@ -260,7 +213,7 @@ Create a JSON key for the service account (IAM & Admin → Service Accounts → 
 
    ![Airflow core_table task log: merge_core.sql executed and core.yt_api updated successfully](pic/Airflow%20core%20table%20success.png)
 
-6. **Verify the load** (optional) with the BigQuery CLI:
+4. **Verify the load** (optional) with the BigQuery CLI:
    ```bash
    bq query --use_legacy_sql=false --location=<region> \
      'SELECT COUNT(*) FROM `<your-project-id>.core.yt_api`'
@@ -286,8 +239,6 @@ docker exec -t airflow-worker sh -c "pytest tests/ -v"
 
 1. **Build & push image**: builds the custom Airflow image (only when `dockerfile`/`requirements.txt` changed, or on schedule/manual runs) and pushes it to Docker Hub tagged `latest` and with the commit SHA.
 2. **Test**: spins up the full `docker compose` stack, runs `pytest` unit/integration tests inside `airflow-worker`, and executes end-to-end `airflow dags test` runs for `produce_json`, `update_db`, and `data_quality`, then tears the stack down.
-
-The key file is git-ignored, so the workflow needs the GCP credentials and the `GCP_*` / `BQ_*` values supplied as GitHub repository secrets.
 
 ## 11. License
 
